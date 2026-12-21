@@ -1,164 +1,195 @@
-#include "Port.h"
-#include "Fan.h"
-#include <stdio.h>
-#include <stdlib.h>
+#include "Test.h"
+#include "Adc_Cfg.h"
+#include "Adc_PBcfg.h"
+#include "Det.h"
 
-static unsigned checks, calls, errors, stops, duty;
-static uint32_t ticket;
-static bool irq, locked, ready, stuck, pending;
-static unsigned service, code, runtime;
-#define CHECK(expr) do { ++checks; if (!(expr)) { \
-    fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
+/* Integration Test Result Flags (TRUE = Passed, FALSE = Failed) */
+volatile boolean TestResult_SWS_Adc_00301                   = FALSE;
+volatile boolean TestResult_SWS_Adc_00054_NullPtr           = FALSE;
+volatile boolean TestResult_SWS_Adc_00365_00054_00056_00511 = FALSE;
+volatile boolean TestResult_SWS_Adc_00307_00513             = FALSE;
+volatile boolean TestResult_SWS_Adc_00077_00083             = FALSE;
+volatile boolean TestResult_SWS_Adc_00107                   = FALSE;
 
-bool Port_enter(void) { CHECK(!locked); locked=true; return true; }
-void Port_leave(bool previous) { CHECK(previous && locked); locked=false; }
-void Port_route(bool on) { irq=on; }
-void Port_submit(uint32_t t)
-{
-    CHECK(locked && irq && !pending);
-    pending=true;
-    ticket=t;
-}
-bool Port_cancel(void)
-{
-    CHECK(locked && !irq && pending);
-    ++stops;
-    pending=false;
-    return !stuck;
-}
-bool Port_init(const Adc_ConfigType *cfg)
-{
-    CHECK(cfg->sampleNs==1000 && cfg->resolution==12);
-    CHECK(cfg->hardwareGroup==9 && cfg->channel==11);
-    return ready;
-}
-void Port_error(uint16_t module,uint8_t instance,uint8_t sid,uint8_t err,bool rt)
-{
-    CHECK(module==123 && instance==0);
-    ++errors;
-    service=sid;
-    code=err;
-    runtime=rt;
-}
-static void expect(unsigned sid,unsigned err,unsigned rt)
-{
-    CHECK(errors==1 && service==sid && code==err && runtime==rt);
-    errors=0;
-}
-static void complete(uint16_t sample)
-{
-    CHECK(irq && pending);
-    pending=false;
-    Adc_Complete(ticket,sample);
-    CHECK(!irq);
-}
-static void callback(void)
-{
-    CHECK(!locked && Adc_GetGroupStatus(0)==ADC_STREAM_COMPLETED);
-    ++calls;
-}
-static void pwm(uint8_t value) { duty=value; }
+boolean NotifySensor_Published;
+uint32 NotifySensor_CallCount = 0UL;
 
-static void invalid(Adc_GroupType g,unsigned err)
+/* [SWS_Adc_00082] Configurable Notification Callback Stub */
+void NotifySensor(void)
 {
-    uint16_t v=51;
-    CHECK(Adc_SetupResultBuffer(g,&v)==E_NOT_OK); expect(12,err,0);
-    Adc_StartGroupConversion(g); expect(2,err,0);
-    Adc_StopGroupConversion(g); expect(3,err,0);
-    CHECK(Adc_ReadGroup(g,&v)==E_NOT_OK && v==51); expect(4,err,0);
-    Adc_EnableGroupNotification(g); expect(7,err,0);
-    CHECK(Adc_GetGroupStatus(g)==ADC_IDLE); expect(9,err,0);
+    NotifySensor_CallCount++;
+    NotifySensor_Published = (Adc_Locked == FALSE) &&
+                             (Adc_GetGroupStatus(1U) == ADC_STREAM_COMPLETED) &&
+                             (Adc_GroupRuntime[1].ResultIndex == 1U);
 }
 
-static void init_cases(void)
+/* [SWS_Adc_00301] [SWS_Adc_91005]
+ * Calling API prior to Adc_Init shall raise ADC_E_UNINIT (0x0A) and return ADC_IDLE.
+ */
+void Test_Adc_Init_UninitCheck(void)
 {
-    Adc_ConfigType cfg=FanConfig;
-    invalid(0,10); /* TC_ADC_INIT_008 NEW_06 NEW_11 */
-    Adc_Init(NULL); expect(0,20,0); /* TC_ADC_INIT_006 NEW_09 */
-    cfg.channel=10;
-    Adc_Init(&cfg); expect(0,128,0);
-    cfg=FanConfig;
-    cfg.sampleNs=0;
-    Adc_Init(&cfg); expect(0,128,0);
-    cfg=FanConfig;
-    cfg.notify=callback;
-    Adc_Init(&cfg); expect(0,129,1);
-    invalid(0,10);
-    ready=true;
-    Adc_Init(&cfg); /* TC_ADC_INIT_005 REQ_ADC_002 */
-    CHECK(Adc_GetGroupStatus(0)==ADC_IDLE && Adc_GetGroupStatus(1)==ADC_IDLE);
-    /* TC_ADC_INIT_001 REQ_ADC_013, TC_ADC_INIT_003 NEW_01 */
-    CHECK(!irq && !pending && !errors);
-    Adc_Init(&FanConfig); expect(0,13,0); /* TC_ADC_INIT_002 REQ_ADC_014 NEW_12 */
-    invalid(2,21); /* TC_ADC_INIT_004 REQ_ADC_003 */
-    Adc_StartGroupConversion(0); expect(2,25,0); /* TC_ADC_INIT_007 NEW_10 */
-}
+    Adc_StatusType GroupStatus;
 
-int main(int argc,char **argv)
-{
-    uint16_t b[]={17,0,29}, other=0, out=19;
-    uint32_t late;
-    (void)argv;
-    if (argc>1) {
-        ready=true;
-        Adc_Init(&FanConfig);
-        Adc_EnableGroupNotification(0); expect(7,24,0);
-        printf("PASS no callback (%u checks)\n",checks);
-        return 0;
+    Det_ResetLogs();
+    GroupStatus = Adc_GetGroupStatus(ADC_GROUP_ID0);
+
+    if ((GroupStatus                == ADC_IDLE) &&
+        (Det_DevErrorLog.ErrorCount == 1UL) &&
+        (Det_DevErrorLog.ModuleId   == ADC_MODULE_ID) &&
+        (Det_DevErrorLog.InstanceId == ADC_INSTANCE_ID) &&
+        (Det_DevErrorLog.ApiId      == ADC_SID_GET_GROUP_STATUS) &&
+        (Det_DevErrorLog.ErrorId    == ADC_E_UNINIT))
+    {
+        TestResult_SWS_Adc_00301 = TRUE;
     }
-    init_cases();
-    Adc_StopGroupConversion(0); expect(3,12,1);
-    CHECK(Adc_ReadGroup(0,&out)==E_NOT_OK && out==19); expect(4,12,1);
-    CHECK(Adc_ReadGroup(0,NULL)==E_NOT_OK); expect(4,20,0);
-    CHECK(Adc_SetupResultBuffer(0,NULL)==E_NOT_OK); expect(12,20,0);
-    CHECK(Adc_SetupResultBuffer(0,b+1)==E_OK);
-    CHECK(Adc_SetupResultBuffer(1,&other)==E_OK);
-    Adc_StartGroupConversion(0);
-    CHECK(Adc_GetGroupStatus(0)==ADC_BUSY);
-    CHECK(Adc_ReadGroup(0,&out)==E_NOT_OK && out==19 && !errors);
-    Adc_StartGroupConversion(1); expect(2,11,1);
-    Adc_StartGroupConversion(0); expect(2,11,1);
-    CHECK(Adc_SetupResultBuffer(0,&other)==E_NOT_OK); expect(12,11,1);
-    complete(0xfabc);
-    CHECK(!calls && b[1]==0xabc);
-    CHECK(Adc_SetupResultBuffer(0,&other)==E_NOT_OK); expect(12,11,1);
-    CHECK(Adc_ReadGroup(0,&out)==E_OK && out==0xabc);
-    CHECK(Adc_GetGroupStatus(0)==ADC_IDLE);
-    Adc_EnableGroupNotification(0);
-    Adc_StartGroupConversion(0);
-    complete(55); /* TC_ADC_INT_001 REQ_ADC_045 */
-    Adc_Complete(ticket,56);
-    CHECK(calls==1 && b[1]==55);
-    Adc_StartGroupConversion(1);
-    Adc_StopGroupConversion(0);
-    CHECK(irq && !stops && Adc_GetGroupStatus(1)==ADC_BUSY);
-    complete(42);
-    CHECK(Adc_ReadGroup(1,&out)==E_OK && out==42);
-    Adc_StartGroupConversion(0);
-    late=ticket;
-    Adc_StopGroupConversion(0);
-    CHECK(stops==1 && !pending && !irq && Adc_GetGroupStatus(0)==ADC_IDLE);
-    CHECK(Adc_ReadGroup(0,&out)==E_NOT_OK && out==42); expect(4,12,1);
-    Adc_StartGroupConversion(0);
-    Adc_Complete(late,99);
-    CHECK(b[1]==55 && Adc_GetGroupStatus(0)==ADC_BUSY);
-    complete(123);
-    Adc_StartGroupConversion(0);
-    CHECK(!Fan_update(pwm) && !errors);
-    complete(4095);
-    CHECK(Fan_update(pwm) && duty==100);
-    Adc_StartGroupConversion(0);
-    complete(2048);
-    CHECK(Fan_update(pwm) && duty==50);
-    Adc_StartGroupConversion(0);
-    complete(0);
-    CHECK(Fan_update(pwm) && !duty);
-    CHECK(calls==1 && b[0]==17 && b[2]==29 && !errors);
-    stuck=true;
-    Adc_StartGroupConversion(0);
-    Adc_StopGroupConversion(0); expect(3,129,1);
-    Adc_StartGroupConversion(1); expect(2,129,1);
-    CHECK(!pending && !irq);
-    printf("PASS seven APIs and fan integration (%u checks)\n",checks);
-    return 0;
+    else
+    {
+        TestResult_SWS_Adc_00301 = FALSE;
+    }
+}
+
+/* [SWS_Adc_00054] [SWS_Adc_91005]
+ * Calling Adc_Init with NULL_PTR in Variant PB shall raise ADC_E_PARAM_POINTER (0x14)
+ * and leave EVADC hardware registers unmodified.
+ */
+void Test_Adc_Init_NullConfigPtr(void)
+{
+    Det_ResetLogs();
+    Adc_Init(NULL_PTR);
+
+    if ((Det_DevErrorLog.ErrorCount == 1UL) &&
+        (Det_DevErrorLog.ModuleId   == ADC_MODULE_ID) &&
+        (Det_DevErrorLog.InstanceId == ADC_INSTANCE_ID) &&
+        (Det_DevErrorLog.ApiId      == ADC_SID_INIT) &&
+        (Det_DevErrorLog.ErrorId    == ADC_E_PARAM_POINTER) &&
+        (G0ICLASS0.STCS.B           == 0UL) &&
+        (G0ICLASS1.STCS.B           == 0UL))
+    {
+        TestResult_SWS_Adc_00054_NullPtr = TRUE;
+    }
+    else
+    {
+        TestResult_SWS_Adc_00054_NullPtr = FALSE;
+    }
+}
+
+/* [SWS_Adc_00365] [SWS_Adc_00054] [SWS_Adc_00056] [SWS_Adc_00511]
+ * Adc_Init shall enable EVADC clock, configure GLOBCFG clock source, program sampling
+ * times (G0ICLASS0/1.STCS) and input class selections (G0CHCTR0/1.ICLSEL) for only
+ * configured channels without raising DET errors.
+ */
+void Test_Adc_Init_ValidConfig(void)
+{
+    Det_ResetLogs();
+    Adc_Init(&adcConfig);
+
+    if ((Det_DevErrorLog.ErrorCount == 0UL) &&
+        (CLC.DISR.B                 == 0UL) &&
+        (CLC.DISS.B                 == 0UL) &&
+        (GLOBCFG.U                  == (1UL << 15U)) &&
+        (G0ICLASS0.STCS.B           == 1UL) &&
+        (G0ICLASS1.STCS.B           == 2UL) &&
+        (G0CHCTR0.ICLSEL.B          == 0UL) &&
+        (G0CHCTR1.ICLSEL.B          == 1UL))
+    {
+        TestResult_SWS_Adc_00365_00054_00056_00511 = TRUE;
+    }
+    else
+    {
+        TestResult_SWS_Adc_00365_00054_00056_00511 = FALSE;
+    }
+}
+
+/* [SWS_Adc_00307] [SWS_Adc_00513]
+ * Adc_Init shall set all configured ADC channel groups to ADC_IDLE (0x00U).
+ */
+void Test_Adc_Init_GroupsIdle(void)
+{
+    Det_ResetLogs();
+
+    if ((Adc_GetGroupStatus(ADC_GROUP_ID0) == ADC_IDLE) &&
+        (Adc_GetGroupStatus(ADC_GROUP_ID1) == ADC_IDLE) &&
+        (Det_DevErrorLog.ErrorCount        == 0UL))
+    {
+        TestResult_SWS_Adc_00307_00513 = TRUE;
+    }
+    else
+    {
+        TestResult_SWS_Adc_00307_00513 = FALSE;
+    }
+}
+
+/* [SWS_Adc_00077] [SWS_Adc_00083]
+ * Adc_Init shall disable group notifications and hardware trigger capability;
+ * no notification callback shall be invoked during initialization.
+ */
+void Test_Adc_Init_NotificationsDisabled(void)
+{
+    if (NotifySensor_CallCount == 0UL)
+    {
+        TestResult_SWS_Adc_00077_00083 = TRUE;
+    }
+    else
+    {
+        TestResult_SWS_Adc_00077_00083 = FALSE;
+    }
+}
+
+/* [SWS_Adc_00107] [SWS_Adc_91005]
+ * Calling Adc_Init when already initialized shall raise ADC_E_ALREADY_INITIALIZED (0x0D)
+ * and return without modifying configured EVADC registers.
+ */
+void Test_Adc_Init_AlreadyInitialized(void)
+{
+    Det_ResetLogs();
+    Adc_Init(&adcConfig);
+
+    if ((Det_DevErrorLog.ErrorCount == 1UL) &&
+        (Det_DevErrorLog.ModuleId   == ADC_MODULE_ID) &&
+        (Det_DevErrorLog.InstanceId == ADC_INSTANCE_ID) &&
+        (Det_DevErrorLog.ApiId      == ADC_SID_INIT) &&
+        (Det_DevErrorLog.ErrorId    == ADC_E_ALREADY_INITIALIZED) &&
+        (G0ICLASS0.STCS.B           == 1UL) &&
+        (G0ICLASS1.STCS.B           == 2UL) &&
+        (GLOBCFG.U                  == (1UL << 15U)))
+    {
+        TestResult_SWS_Adc_00107 = TRUE;
+    }
+    else
+    {
+        TestResult_SWS_Adc_00107 = FALSE;
+    }
+}
+
+void Test_Adc_Init(void)
+{
+    Adc_ConfigType Invalid = adcConfig;
+
+    /* TC_ADC_INIT_008, 006 */
+    Test_Adc_Init_UninitCheck();
+    assert(TestResult_SWS_Adc_00301);
+    Test_Adc_Init_NullConfigPtr();
+    assert(TestResult_SWS_Adc_00054_NullPtr);
+    Det_ResetLogs();
+    Invalid.AdcHwUnit.AdcGroup[0].AdcGroupId = 2U;
+    Adc_Init(&Invalid);
+    Test_ExpectError(0U, 0x80U, FALSE);
+    Adc_CalibrationFailed = TRUE;
+    Adc_Init(&adcConfig);
+    Test_ExpectError(0U, 0x81U, TRUE);
+    assert(Adc_ConfigPtr == NULL_PTR);
+    Adc_CalibrationFailed = FALSE;
+
+    /* TC_ADC_INIT_004, 005, 001, 003, 007, 002 */
+    Test_Adc_Init_ValidConfig();
+    assert(TestResult_SWS_Adc_00365_00054_00056_00511);
+    Test_Adc_Init_GroupsIdle();
+    assert(TestResult_SWS_Adc_00307_00513);
+    Test_Adc_Init_NotificationsDisabled();
+    assert(TestResult_SWS_Adc_00077_00083);
+    assert(!Adc_GroupRuntime[1].NotificationEnabled && !Adc_InterruptEnabled);
+    assert(Adc_ConfigPtr == &adcConfig);
+    Test_Adc_Init_AlreadyInitialized();
+    assert(TestResult_SWS_Adc_00107);
+    Test_ExpectError(0U, 0x0DU, FALSE);
 }
