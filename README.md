@@ -36,9 +36,10 @@ The driver follows the AUTOSAR Classic ADC service interfaces. Each service has 
 ```text
 .
 |-- Architecture_Design/Adc/
-|-- Development/Mcal/
-|   |-- Adc/                     ADC services and shared driver state
-|   `-- cfg/                     Channel and group configuration
+|-- Development/
+|   `-- Mcal/
+|       |-- Adc/                 ADC services and shared driver state
+|       `-- cfg/                 Channel and group configuration
 |-- Report/                      Project reports
 |-- Requirements/                Requirements traceability
 |-- Validation/IntegrationTest/Adc/
