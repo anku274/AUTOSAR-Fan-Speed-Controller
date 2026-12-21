@@ -40,6 +40,8 @@ The script builds a fresh executable and runs two processes so startup state is 
 - [Validation/IntegrationTest/Adc](Validation/IntegrationTest/Adc) contains the mock, Init cases and full sequence test.
 - [Requirements](Requirements/Trace.md) maps workbook IDs, service IDs and diagnostics. [Architecture_Design/Adc](Architecture_Design/Adc/TC397.md) explains concurrency and gives the target build steps.
 
+- [Report](Report) holds the redacted [ADC project report](Report/Project_Report_AUTOSAR_ADC_Driver.pdf) and [EVADC design report](Report/AUTOSAR_EVADC_MCAL_SDP_Report.pdf) with private sharing permission. Their historical tests and broader design claims are separate from this revision. Identifying front matter, contacts and an editor screenshot were omitted. Printed page numbers are retained.
+
 ## Provenance and scope
 
 Ankush's prior academic work focused on ADC validation, including Init requirements and test analysis. This independent Codex-assisted extension supplies newly written source, tests and documentation for all seven services. The [original project](https://github.com/Samarth-2409X/asr_project/tree/7356f1e08b60b651449faa1c391f3221c86fec13) credits [AnkushSJ and Samarth-2409X through its GitHub contribution history](https://github.com/Samarth-2409X/asr_project/graphs/contributors). Handles identify upstream contributors only.
