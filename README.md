@@ -31,6 +31,17 @@ The driver follows the AUTOSAR Classic ADC service interfaces. Each service has 
 | Adc_EnableGroupNotification | Enables the configured callback for the group. |
 | Adc_GetGroupStatus | Reports the current conversion state. |
 
+## How the ADC Driver Works
+
+1. `Adc_Init` applies the channel and group configuration and puts the driver into its initial idle state.
+2. `Adc_SetupResultBuffer` registers the buffer for a logical group. `Adc_StartGroupConversion` then requests a software-triggered conversion using the configured EVADC queue.
+3. The driver records the result for the active group. The application can monitor it with `Adc_GetGroupStatus` or use the callback enabled by `Adc_EnableGroupNotification`.
+4. `Adc_ReadGroup` retrieves the completed sample. If the application no longer needs the result, `Adc_StopGroupConversion` cancels the request or discards an unread sample.
+
+## Validation Approach
+
+Each ADC service has a dedicated integration test file. The tests cover valid call sequences and rejected requests, such as starting without a result buffer or requesting a second conversion while the shared queue is busy. The Default Error Tracer records the errors so tests can verify both the reported error and the driver's state after the request.
+
 ## Repository Structure
 
 ```text
@@ -52,4 +63,7 @@ The driver follows the AUTOSAR Classic ADC service interfaces. Each service has 
 
 ## Contributors
 
-[AnkushSJ](https://github.com/AnkushSJ) and [Samarth-2409X](https://github.com/Samarth-2409X) · [Original project contributors](https://github.com/Samarth-2409X/asr_project/graphs/contributors)
+**Project:** AUTOSAR-Compliant Electronic Fan Speed Controller  
+**Platform:** Infineon AURIX TC3xx  
+**Department:** Electrical and Electronics Engineering  
+**Institution:** KLE Technological University
